@@ -1,0 +1,10 @@
+# Credentials — never commit.
+.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Streamlit
+.streamlit/secrets.toml

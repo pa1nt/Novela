@@ -65,6 +65,10 @@ IMAGE_PARAMS = ModelParams(temperature=IMAGE_TEMPERATURE)
 # is the moment being pictured, so when it has to be cut, the opening is what goes.
 IMAGE_EXCERPT_CHARS = 3000
 
+# The bible update is bookkeeping, not prose: as cool as it goes while still
+# reading the draft well.
+BIBLE_UPDATE_PARAMS = ModelParams(temperature=0.2)
+
 
 # --------------------------------------------------------------------- state
 @st.cache_resource(show_spinner=False)
@@ -90,6 +94,7 @@ def init_state() -> None:
     st.session_state.setdefault("length", prompts.DEFAULT_LENGTH)
     st.session_state.setdefault("image_prompt", None)    # ("ok"|"error", text)
     st.session_state.setdefault("editing", None)         # index of the request being edited
+    st.session_state.setdefault("bible_update", None)    # ("ok", dict) | ("error", text)
     editor.init_state()                                  # the bible's form state
 
 
@@ -147,6 +152,18 @@ with st.sidebar:
             else:
                 editor.replace(pasted)
                 st.rerun()
+
+    # Revise the bible from what this session wrote. Pressed after a session:
+    # the result waits under the transcript for review and replaces nothing until
+    # applied. Its press is handled further down, once the history is loaded.
+    update_bible = st.button(
+        "Update bible from session", use_container_width=True,
+        disabled=not settings.key_is_set,
+        help="Read the bible and this whole chat, and draft a new bible: new "
+             "characters added, changed ones updated, new canon as notes, the story "
+             "so far, and a fresh 'Now'. You review it before it replaces anything. "
+             "Costs one call.",
+    )
 
     # -- language -------------------------------------------------------------
     st.radio(
@@ -281,6 +298,79 @@ if st.session_state.image_prompt:
         st.code(text, language=None, wrap_lines=True)
     else:
         st.error(text)
+
+
+# -------------------------------------------------------------- bible update
+def transcript(history: list[dict]) -> str:
+    """The whole session, labelled — not just the window the chat model sees."""
+    return "\n\n".join(
+        f"[{'WRITER' if m['role'] == 'user' else 'DRAFT'}]\n{m['content'].strip()}"
+        for m in history if m["content"].strip()
+    )
+
+
+if update_bible:
+    if not history:
+        st.session_state.bible_update = ("error", "Nothing in this chat yet to update the bible from.")
+    else:
+        with st.spinner("Reading the session and revising the bible…"):
+            try:
+                reply = generate_text(
+                    prompts.BIBLE_UPDATE_PROMPT,
+                    prompts.compose_bible_update_request(
+                        json.dumps(novel or {}, indent=2, ensure_ascii=False),
+                        transcript(history),
+                    ),
+                    BIBLE_UPDATE_PARAMS,
+                )
+            except Exception as err:      # network, auth, rate limit…
+                st.session_state.bible_update = ("error", f"{type(err).__name__}: {err}")
+            else:
+                data, error = baseline.parse_reply(reply)
+                st.session_state.bible_update = (
+                    ("ok", baseline.merge_kept(novel or {}, data)) if data
+                    else ("error", error or "The model returned an empty bible.")
+                )
+    st.rerun()
+
+
+if st.session_state.bible_update:
+    kind, payload = st.session_state.bible_update
+    with st.container(border=True):
+        if kind == "error":
+            head, drop = st.columns([5, 1], vertical_alignment="center")
+            head.markdown("**Bible update failed**")
+            if drop.button("Dismiss", key="dismiss_bible_update", use_container_width=True):
+                st.session_state.bible_update = None
+                st.rerun()
+            st.error(payload)
+        else:
+            st.markdown("**Bible update ready** — review, then apply")
+            lines = baseline.changes(novel or {}, payload)
+            st.markdown("\n".join(f"- {line}" for line in lines) or "_No changes._")
+            if payload.get("current_event"):
+                st.caption(f"**Now:** {payload['current_event']}")
+            with st.expander("Full updated bible"):
+                st.code(json.dumps(payload, indent=2, ensure_ascii=False), language="json")
+
+            apply, apply_new, drop = st.columns(3)
+            if apply.button("Apply", type="primary", use_container_width=True,
+                            help="Replace the bible in the sidebar with this one."):
+                editor.replace(payload)
+                st.session_state.bible_update = None
+                st.rerun()
+            if apply_new.button("Apply & new chat", use_container_width=True,
+                                help="Replace the bible and start a fresh chat from "
+                                     "it — the next session picks up at 'Now'."):
+                editor.replace(payload)
+                st.session_state.bible_update = None
+                st.session_state.thread_id = new_thread_id()
+                st.session_state.image_prompt = None
+                st.session_state.editing = None
+                st.rerun()
+            if drop.button("Discard", use_container_width=True):
+                st.session_state.bible_update = None
+                st.rerun()
 
 
 # --------------------------------------------------------------- the composer

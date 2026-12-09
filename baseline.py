@@ -96,6 +96,92 @@ def parse(text: str) -> tuple[dict | None, str]:
     return data, ""
 
 
+def parse_reply(text: str) -> tuple[dict | None, str]:
+    """``parse`` for a model's answer: tolerates code fences and prose around it."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        return None, "The model did not return a JSON object."
+    return parse(text[start : end + 1])
+
+
+def merge_kept(old: dict, new: dict) -> dict:
+    """``new``, plus any top-level key of ``old`` the model dropped.
+
+    The prompt says to keep every key; this makes sure a forgotten one is not
+    silently lost when the update is applied.
+    """
+    merged = dict(new)
+    for key, value in old.items():
+        if key not in merged:
+            merged[key] = value
+
+    # Same for characters: the prompt says never delete one, so any the model left
+    # out go back on the end of the cast.
+    if isinstance(merged.get("characters"), list) and isinstance(old.get("characters"), list):
+        kept = set(_names(merged))
+        merged["characters"] = merged["characters"] + [
+            c for c in old["characters"] if _name(c) and _name(c) not in kept
+        ]
+
+    # And notes: existing canon stays unless the writer cuts it.
+    if isinstance(merged.get("notes"), list) and isinstance(old.get("notes"), list):
+        merged["notes"] = [n for n in old["notes"] if n not in merged["notes"]] + merged["notes"]
+
+    if "current_event" in merged:                      # keep "Now" last
+        merged["current_event"] = merged.pop("current_event")
+    return merged
+
+
+def _name(entry: Any) -> str:
+    """A cast entry's name; a bare string is its own name."""
+    value = entry.get("name") if isinstance(entry, dict) else entry
+    return str(value or "").strip()
+
+
+def _names(data: dict) -> list[str]:
+    cast = data.get("characters")
+    if not isinstance(cast, list):
+        return []
+    return [name for name in map(_name, cast) if name]
+
+
+def changes(old: dict, new: dict) -> list[str]:
+    """What an update would change, one line each, for the review panel."""
+    lines: list[str] = []
+
+    old_cast = {
+        str(c.get("name", "")).strip(): c
+        for c in (old.get("characters") or []) if isinstance(c, dict)
+    }
+    old_names, new_names = _names(old), _names(new)
+    added = [n for n in new_names if n not in old_names]
+    edited = [
+        n for c in (new.get("characters") or []) if isinstance(c, dict)
+        for n in [str(c.get("name", "")).strip()]
+        if n in old_cast and c != old_cast[n]
+    ]
+    if added:
+        lines.append("New characters: " + ", ".join(added))
+    if edited:
+        lines.append("Updated characters: " + ", ".join(edited))
+
+    old_notes = set(map(str, old.get("notes") or []))
+    new_notes = [n for n in map(str, new.get("notes") or []) if n not in old_notes]
+    if new_notes:
+        lines.append(f"{len(new_notes)} new note{'s' * (len(new_notes) != 1)}")
+
+    for key in [k for k in new if k not in ("characters", "notes")]:
+        if key not in old:
+            lines.append(f"Added `{key}`")
+        elif new[key] != old[key]:
+            lines.append(f"Changed `{key}`")
+    return lines
+
+
 def summary(data: dict) -> str:
     """The one-line confirmation under the text area."""
     bits = [str(data.get("title") or "Untitled")]

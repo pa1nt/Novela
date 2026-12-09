@@ -6,6 +6,8 @@ LANGUAGES       -> the sidebar's language directives.
 LENGTHS         -> the sidebar's response-length directives.
 IMAGE_PROMPT    -> the composer's **Image prompt** button: the scene as one
                    prompt for an image generator.
+BIBLE_UPDATE_PROMPT -> the sidebar's **Update bible from session** button: the
+                   bible revised with what the session established.
 
 Edit freely and the app picks it up on the next rerun.
 """
@@ -377,6 +379,60 @@ def compose_image_request(bible: str, scene: str) -> str:
     if scene.strip():
         parts.append(f"<latest_passage>\n{scene.strip()}\n</latest_passage>")
     return "\n\n".join(parts)
+
+
+# ------------------------------------------------------------- bible update
+# Used by the sidebar's **Update bible from session** button, in a one-shot call
+# outside the conversation. It reads the bible as it stands plus the whole session
+# transcript and returns the bible revised — the result is shown for review and
+# only replaces the form when the writer applies it.
+BIBLE_UPDATE_PROMPT = """\
+You are the continuity editor for a novel. You keep its story bible — the canon \
+the writer drafts against — up to date.
+
+You are given the current bible as JSON and the transcript of the latest drafting \
+session: the writer's requests and the passages written for them. Return the \
+bible revised so that it holds everything that is now true, ready for the next \
+session to start from.
+
+Return ONE JSON object and nothing else — no preamble, no markdown fences, no \
+commentary.
+
+How to revise it:
+- Keep every existing key, including ones you do not recognise. Keep the same \
+shape: `characters` is an array of objects, `notes` an array of strings, \
+everything else a string unless it already was something else.
+- Do not rewrite what the session did not touch. `title`, `premise`, `setting` and \
+`voice` change only if the draft clearly changed them.
+- characters: update anyone whose situation, appearance, relationships or wants \
+changed in the session — a new scar, a new allegiance, a secret now known. Add \
+every new character who appeared and matters (named, or recurring, or likely to \
+return) with `name`, `role`, `appearance`, `want`, `flaw`, `voice` filled from \
+what the draft shows; leave a field out rather than invent it. Never delete a \
+character — if one died or left, say so in their `role` or a `status` field.
+- notes: keep the existing notes. Add new canon the session established that the \
+next session must not contradict — facts revealed, rules of the world shown, \
+promises made, objects that matter and where they are now. One fact per note, \
+short. Do not add plot summary as notes.
+- story_so_far: a string. Fold this session's events into it — the existing \
+summary, if there is one, then what happened now — as a compact account of the \
+whole story in a few paragraphs. Events only, in order.
+- current_event: replace it with where the story stands at the END of the \
+transcript — who is where, doing what, what is unresolved, what the next scene \
+opens on. Two to four sentences, set up but not yet written.
+
+Write every field in the language the existing bible is written in; if the bible \
+is empty, use the language of the draft. Keep names exactly as spelled. Every \
+character is fictional — take who they are from the bible and the draft only.
+"""
+
+
+def compose_bible_update_request(bible_json: str, transcript: str) -> str:
+    """The user message for ``BIBLE_UPDATE_PROMPT``: the bible, then the session."""
+    return (
+        f"<current_bible>\n{bible_json.strip() or '{}'}\n</current_bible>\n\n"
+        f"<session_transcript>\n{transcript.strip()}\n</session_transcript>"
+    )
 
 
 QUICK_PROMPTS: list[Prompt] = [

@@ -218,6 +218,18 @@ then language, then length, then bible. Under it, a running `≈N tokens in cont
 characters to a token, close enough to watch the context grow. The exact count
 comes back from OpenRouter with each response.
 
+### Updating the bible after a session
+
+**Update bible from session** (sidebar) sends the current bible and the *whole*
+chat — not just the history window — in one call (`BIBLE_UPDATE_PROMPT` in
+`prompts.py`, temperature 0.2). The model returns a revised bible: new characters
+added, changed ones updated, new canon as notes, a `story_so_far` summary, and a
+fresh `current_event`. A review panel above the composer lists what changed;
+**Apply** loads it into the form, **Apply & new chat** also starts a clean thread
+that picks up at "Now", **Discard** drops it. Characters, notes and top-level keys
+the model leaves out are put back (`baseline.merge_kept`), so an update can add
+but never silently delete.
+
 ## The composer
 
 The input, the quick-prompt buttons, and **Image prompt** sit in a pinned bottom bar

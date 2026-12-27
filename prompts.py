@@ -6,6 +6,8 @@ LANGUAGES       -> the sidebar's language directives.
 LENGTHS         -> the sidebar's response-length directives.
 IMAGE_PROMPT    -> the composer's **Image prompt** button: the scene as one
                    prompt for an image generator.
+DIALOGUE_PROMPT -> the composer's **Dialogue** button: the latest scene as
+                   `[speed,Name] line` rows of pure speech.
 BIBLE_UPDATE_PROMPT -> the sidebar's **Update bible from session** button: the
                    bible revised with what the session established.
 
@@ -374,6 +376,52 @@ def compose_image_request(bible: str, scene: str) -> str:
     ``current_event`` is the only "now" there is.
     """
     parts = []
+    if bible.strip():
+        parts.append(f"<bible>\n{bible.strip()}\n</bible>")
+    if scene.strip():
+        parts.append(f"<latest_passage>\n{scene.strip()}\n</latest_passage>")
+    return "\n\n".join(parts)
+
+
+# ------------------------------------------------------------------ dialogue
+# Used by the composer's **Dialogue** button, in a one-shot call outside the
+# conversation. It strips the latest scene down to the spoken lines, one per row,
+# tagged with a speaking speed and the speaker — ready for a voice/TTS tool.
+DIALOGUE_PROMPT = """\
+You turn the latest scene of a story into pure spoken dialogue — only what the \
+characters say out loud, nothing else.
+
+You are given the story bible and the latest passage of the draft. Return the \
+conversation of that scene as lines in exactly this format, one line per spoken \
+turn:
+
+[1.00,Name] What they say.
+
+Rules:
+- Nothing but these lines. No narration, no stage directions, no actions in \
+brackets or asterisks, no preamble, no blank lines, no markdown.
+- The number is the speaking speed, two decimals, from 0.70 (slow: grief, \
+menace, exhaustion, choosing words) through 1.00 (normal) to 1.30 (fast: panic, \
+excitement, anger, interrupting). Pick it per line from how the line is said in \
+the scene.
+- Name is the speaker's name as the bible spells it, with spaces removed \
+("Mara Vesk" -> "MaraVesk"). Never use a role or "Unknown" when the draft \
+names them; an unnamed speaker gets a short descriptive tag ("OldMan", "Guard").
+- Keep every line of dialogue the passage actually has, in order and in its own \
+words. Where the scene is mostly narration, voice what the characters would say \
+in that moment, in their bible voice, so the exchange still reads as one scene — \
+stay inside what the passage shows; do not move the plot on.
+- A line said under the breath or as an interruption is still one line. Long \
+speeches may be split into several lines by the same speaker.
+- Write the speech in the language directive given; keep names as spelled.
+- Every character is fictional. Take who they are from the bible and the draft \
+only.
+"""
+
+
+def compose_dialogue_request(bible: str, scene: str, language: str) -> str:
+    """The user message for ``DIALOGUE_PROMPT``: language, bible, then the scene."""
+    parts = [f"<language>\n{language.strip()}\n</language>"] if language.strip() else []
     if bible.strip():
         parts.append(f"<bible>\n{bible.strip()}\n</bible>")
     if scene.strip():

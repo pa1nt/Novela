@@ -238,6 +238,21 @@ screens; anything laid out above the input would have scrolled off the top by th
 time it finished arriving. In the bar it stays exactly where it was left, so
 **Continue** after a long scene is one click in the same place as the last one.
 
+### Dialogue
+
+The speech-bubble icon (left of the image icon) pulls the latest scene down to
+pure spoken lines, one per turn, ready for a voice tool:
+
+```
+[1.00,Brennen] Man, this beach is perfect today.
+[0.95,RossSmarty] Yeah, and that soft breeze feels amazing.
+```
+
+The number is speaking speed (0.70 slow – 1.00 normal – 1.30 fast), picked per
+line from how it is said; the name is the bible's spelling with spaces removed.
+Written in the sidebar's language. `DIALOGUE_PROMPT` in `prompts.py`; anything
+that isn't a `[speed,Name]` line is dropped before display.
+
 ### Image prompt
 
 **Image prompt** turns where the story stands right now into one prompt to paste

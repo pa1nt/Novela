@@ -15,6 +15,7 @@ a prompt for an image generator. Nothing there fires without a press.
 from __future__ import annotations
 
 import json
+import re
 import sys
 
 import streamlit as st
@@ -65,6 +66,13 @@ IMAGE_PARAMS = ModelParams(temperature=IMAGE_TEMPERATURE)
 # is the moment being pictured, so when it has to be cut, the opening is what goes.
 IMAGE_EXCERPT_CHARS = 3000
 
+# Dialogue extraction: faithful to the passage, a little room to voice a scene
+# that is mostly narration.
+DIALOGUE_PARAMS = ModelParams(temperature=0.5)
+
+# `[1.00,Name] line` — what the Dialogue button keeps from the model's answer.
+DIALOGUE_LINE = re.compile(r"^\[\s*\d+(?:\.\d+)?\s*,\s*[^\]]+\]\s*\S")
+
 # The bible update is bookkeeping, not prose: as cool as it goes while still
 # reading the draft well.
 BIBLE_UPDATE_PARAMS = ModelParams(temperature=0.2)
@@ -93,6 +101,7 @@ def init_state() -> None:
     st.session_state.setdefault("language", prompts.DEFAULT_LANGUAGE)
     st.session_state.setdefault("length", prompts.DEFAULT_LENGTH)
     st.session_state.setdefault("image_prompt", None)    # ("ok"|"error", text)
+    st.session_state.setdefault("dialogue", None)        # ("ok"|"error", text)
     st.session_state.setdefault("editing", None)         # index of the request being edited
     st.session_state.setdefault("bible_update", None)    # ("ok", dict) | ("error", text)
     editor.init_state()                                  # the bible's form state
@@ -210,6 +219,7 @@ st.sidebar.caption(f"≈{tokens:,} tokens in context · ≈${tokens * PRICE_PROM
 if st.sidebar.button("New chat", use_container_width=True):
     st.session_state.thread_id = new_thread_id()   # a fresh checkpointer thread
     st.session_state.image_prompt = None           # it pictured the old one
+    st.session_state.dialogue = None
     st.session_state.editing = None
     st.rerun()
 
@@ -242,6 +252,7 @@ def render_user_message(index: int, content: str) -> None:
             truncate_from(graph, thread_id, index)
             st.session_state.editing = None
             st.session_state.image_prompt = None
+            st.session_state.dialogue = None
             st.session_state.pending = new_text
             st.rerun()
         if cancel.button("Cancel", key=f"edit_cancel_{index}", use_container_width=True):
@@ -287,17 +298,24 @@ def scene_excerpt(history: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-if st.session_state.image_prompt:
-    kind, text = st.session_state.image_prompt
+def result_panel(state_key: str, title: str) -> None:
+    """A one-shot result under the transcript: title, Dismiss, then copyable text."""
+    kind, text = st.session_state[state_key]
     head, drop = st.columns([5, 1], vertical_alignment="center")
-    head.markdown("**Image prompt**" if kind == "ok" else "**Image prompt failed**")
-    if drop.button("Dismiss", key="dismiss_image_prompt", use_container_width=True):
-        st.session_state.image_prompt = None
+    head.markdown(f"**{title}**" if kind == "ok" else f"**{title} failed**")
+    if drop.button("Dismiss", key=f"dismiss_{state_key}", use_container_width=True):
+        st.session_state[state_key] = None
         st.rerun()
     if kind == "ok":
         st.code(text, language=None, wrap_lines=True)
     else:
         st.error(text)
+
+
+if st.session_state.dialogue:
+    result_panel("dialogue", "Dialogue")
+if st.session_state.image_prompt:
+    result_panel("image_prompt", "Image prompt")
 
 
 # -------------------------------------------------------------- bible update
@@ -366,6 +384,7 @@ if st.session_state.bible_update:
                 st.session_state.bible_update = None
                 st.session_state.thread_id = new_thread_id()
                 st.session_state.image_prompt = None
+                st.session_state.dialogue = None
                 st.session_state.editing = None
                 st.rerun()
             if drop.button("Discard", use_container_width=True):
@@ -389,17 +408,18 @@ with st.bottom:
             st.rerun()
 
     # -- the input row --------------------------------------------------------
-    # One column per quick prompt, then Image prompt. Adding to
-    # `prompts.QUICK_PROMPTS` widens the row; nothing here needs touching.
+    # One column per quick prompt, then two icon buttons: Dialogue and Image
+    # prompt. Adding to `prompts.QUICK_PROMPTS` widens the row; nothing here
+    # needs touching.
     row = st.columns(
-        [6] + [2] * len(prompts.QUICK_PROMPTS) + [2], vertical_alignment="bottom"
+        [6] + [2] * len(prompts.QUICK_PROMPTS) + [1, 1], vertical_alignment="bottom"
     )
 
     typed = row[0].chat_input("Write the next event…", disabled=not settings.key_is_set)
 
     # Templates ending in a blank line expect content pasted after them; standalone
     # ones are sent immediately.
-    for col, quick in zip(row[1:-1], prompts.QUICK_PROMPTS):
+    for col, quick in zip(row[1:-2], prompts.QUICK_PROMPTS):
         if col.button(quick.name, use_container_width=True, help=quick.text.strip()):
             if quick.text.endswith("\n\n"):
                 st.session_state.prefix = quick.text
@@ -407,15 +427,47 @@ with st.bottom:
                 st.session_state.pending = quick.text
             st.rerun()
 
-    # An extra API call, so it only ever fires on a press — and it needs a moment
-    # to picture: a reply on screen, or at least a bible to start from.
-    make_image = row[-1].button(
-        "Image prompt", use_container_width=True,
-        disabled=not settings.key_is_set or not (history or novel_block),
-        help="Turn where the story stands right now — who is there, what they look "
-             "like, what they are doing — into one prompt for an image generator. "
-             "Costs one call; nothing goes into the chat.",
+    # Extra API calls, so they only ever fire on a press. Dialogue needs a scene
+    # on screen; the image prompt can start from the bible alone.
+    make_dialogue = row[-2].button(
+        ":material/forum:", key="make_dialogue", use_container_width=True,
+        disabled=not settings.key_is_set or not history,
+        help="Dialogue — the latest scene as pure speech, one `[speed,Name] line` "
+             "per turn, ready for a voice tool. Costs one call; nothing goes into "
+             "the chat.",
     )
+    make_image = row[-1].button(
+        ":material/image:", key="make_image", use_container_width=True,
+        disabled=not settings.key_is_set or not (history or novel_block),
+        help="Image prompt — where the story stands right now, who is there, what "
+             "they look like, what they are doing, as one prompt for an image "
+             "generator. Costs one call; nothing goes into the chat.",
+    )
+
+
+# ----------------------------------------------------------- dialogue call
+if make_dialogue:
+    with st.spinner("Pulling the dialogue out of the scene…"):
+        try:
+            reply = generate_text(
+                prompts.DIALOGUE_PROMPT,
+                prompts.compose_dialogue_request(
+                    novel_block, scene_excerpt(history),
+                    prompts.LANGUAGES[st.session_state.language],
+                ),
+                DIALOGUE_PARAMS,
+            )
+        except Exception as err:      # network, auth, rate limit…
+            st.session_state.dialogue = ("error", f"{type(err).__name__}: {err}")
+        else:
+            # Keep only well-formed rows: a stray preamble or fence line would
+            # break whatever reads this next.
+            lines = [ln.strip() for ln in reply.splitlines() if DIALOGUE_LINE.match(ln.strip())]
+            st.session_state.dialogue = (
+                ("ok", "\n".join(lines)) if lines
+                else ("error", "No dialogue lines came back." + (f"\n\n{reply}" if reply else ""))
+            )
+    st.rerun()
 
 
 # ------------------------------------------------------- image prompt call
@@ -482,6 +534,7 @@ if typed:
 
 if user_text:
     st.session_state.image_prompt = None   # it pictured the moment this turn moves on from
+    st.session_state.dialogue = None
 
     with st.chat_message("user"):
         st.markdown(user_text)
